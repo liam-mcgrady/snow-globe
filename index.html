@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snow globe</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm alpine instrument, a ski patrol's map table at night.
+   IDEA: a weather globe you can fly down onto the ridgelines.
+   PICTURE: the globe itself, edge to edge; panels float over it.
+   COLOUR and TYPE: deep night ink, ice white, one snow-blue accent; Space Grotesk + Inter.
+   LAYOUT: full-screen map, control panel left, point report right, timeline bottom. */
+:root{--bg:#06141d;--panel:rgba(8,26,38,.88);--ink:#e8f4fa;--mute:#93aebd;--acc:#5cc8ff;--line:rgba(140,190,215,.22)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+#map{position:absolute;inset:0}
+.panel{position:absolute;background:var(--panel);backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:12px;padding:14px 16px;z-index:2}
+#ctl{top:12px;left:12px;width:300px;max-height:calc(100% - 110px);overflow:auto}
+h1{font:700 22px/1.1 'Space Grotesk',sans-serif;margin:0 0 4px}
+h2{font:500 14px/1.2 'Space Grotesk',sans-serif;margin:14px 0 6px;color:var(--acc)}
+.sub{color:var(--mute);font-size:13px;margin:0}
+label.row{display:flex;gap:8px;align-items:flex-start;padding:5px 0;cursor:pointer}
+label.row input{margin-top:3px;accent-color:var(--acc);width:16px;height:16px;flex:none}
+label.row small{display:block;color:var(--mute);font-size:12px}
+select,button,input[type=range]{font:inherit;font-size:14px}
+select,button{background:#0e2b3c;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+#status{font-size:12px;color:var(--mute);margin-top:10px;white-space:pre-line}
+#pt{top:12px;right:12px;width:320px;max-height:calc(100% - 110px);overflow:auto;display:none}
+#pt .big{font:700 30px/1 'Space Grotesk',sans-serif}
+#pt .x{float:right;min-height:30px;padding:2px 9px}
+.kv{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:14px}
+.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bars{display:flex;gap:4px;align-items:flex-end;height:90px;margin-top:6px}
+.bars div{flex:1;background:var(--acc);border-radius:3px 3px 0 0;position:relative;min-height:2px}
+.bars div b{position:absolute;top:-17px;left:0;right:0;text-align:center;font-size:11px;font-weight:600}
+.days{display:flex;gap:4px;font-size:11px;color:var(--mute)}.days span{flex:1;text-align:center}
+#time{left:50%;transform:translateX(-50%);bottom:28px;width:min(640px,calc(100% - 24px));display:flex;gap:10px;align-items:center}
+#time input{flex:1;accent-color:var(--acc)}
+#tlabel{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13px;min-width:120px;text-align:right}
+.legend{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:4px 0 2px}
+.legend i{flex:1}.lgl{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+#tog{display:none;position:absolute;top:12px;left:12px;z-index:3}
+@media(max-width:700px){
+ #ctl{width:calc(100% - 24px);max-height:55%;display:none}#ctl.open{display:block;top:58px}
+ #tog{display:block}
+ #pt{width:calc(100% - 24px);top:auto;bottom:96px;max-height:45%}
+ #tlabel{min-width:0}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="map" aria-label="3D snow globe"></div>
+<button id="tog" aria-expanded="false">Layers</button>
+
+<div id="ctl" class="panel">
+ <h1>Snow globe</h1>
+ <p class="sub">Drag to spin, right-drag or two fingers to tilt, scroll to zoom. Click any spot for its season snowfall and 7-day forecast.</p>
+
+ <h2>Fly to</h2>
+ <div class="btns" id="places"></div>
+
+ <h2>Snow on the ground (NOAA, US)</h2>
+ <div id="noaa"><p class="sub">Loading NOAA snow layers…</p></div>
+
+ <h2>Falling now</h2>
+ <label class="row"><input type="checkbox" id="radar" checked><span>Live radar, last 2 hours plus nowcast<small>Snow shows in blue-white, rain in green-yellow</small></span></label>
+
+ <h2>Forecast and season grid (worldwide)</h2>
+ <p class="sub">Samples a grid of points across the current view from a global weather model.</p>
+ <div class="btns" style="margin-top:8px">
+  <select id="gmode" aria-label="Grid value">
+   <option value="fc">Forecast new snow (pick day below)</option>
+   <option value="season">Season snowfall since Oct 1</option>
+   <option value="depth">Snow depth now</option>
+  </select>
+  <button id="gbtn">Sample this view</button>
+ </div>
+ <div class="legend" id="leg"></div><div class="lgl" id="lgl"></div>
+
+ <h2>Map</h2>
+ <label class="row"><input type="checkbox" id="terr" checked><span>3D terrain<small>Exaggeration <input type="range" id="exag" min="1" max="3" step=".1" value="1.5" style="width:110px;vertical-align:middle" aria-label="Terrain exaggeration"></small></span></label>
+ <label class="row"><input type="checkbox" id="sat" checked><span>Satellite imagery</span></label>
+ <div id="status"></div>
+</div>
+
+<div id="pt" class="panel" aria-live="polite"></div>
+
+<div id="time" class="panel">
+ <button id="play" aria-label="Play radar loop">▶</button>
+ <input type="range" id="slider" min="0" max="0" value="0" aria-label="Time">
+ <span id="tlabel">Radar</span>
+</div>
+
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const log=m=>{$('status').textContent+=m+'\n'};
+const IN=cm=>cm/2.54;
+const fmtIn=cm=>cm==null||isNaN(cm)?'–':(IN(cm)<10?IN(cm).toFixed(1):Math.round(IN(cm)))+' in';
+
+const PLACES=[
+ ['Park City',-111.53,40.65,11.5],['Cottonwoods',-111.64,40.58,11.8],['Grand Targhee',-110.94,43.79,11.5],
+ ['Tetons',-110.80,43.74,10.5],['Wasatch',-111.6,40.8,8.5],['Colorado',-106.3,39.4,7.5],
+ ['Whistler',-122.95,50.08,10.5],['Chamonix',6.87,45.88,11],['Hokkaido',142.7,43.0,7.5],['World',-100,35,1.6]
+];
+
+const map=new maplibregl.Map({
+ container:'map',
+ style:{version:8,
+  glyphs:'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+  projection:{type:'globe'},
+  sky:{'atmosphere-blend':['interpolate',['linear'],['zoom'],0,1,6,0]},
+  sources:{
+   sat:{type:'raster',tileSize:256,maxzoom:18,attribution:'Imagery © Esri, Maxar, Earthstar Geographics',
+    tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}']},
+   dem:{type:'raster-dem',encoding:'terrarium',tileSize:256,maxzoom:14,attribution:'Terrain: Mapzen/AWS Terrain Tiles',
+    tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png']},
+   hs:{type:'raster-dem',encoding:'terrarium',tileSize:256,maxzoom:14,
+    tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png']},
+   ref:{type:'raster',tileSize:256,maxzoom:16,
+    tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}']}
+  },
+  layers:[
+   {id:'bg',type:'background',paint:{'background-color':'#0b2433'}},
+   {id:'sat',type:'raster',source:'sat'},
+   {id:'hs',type:'hillshade',source:'hs',paint:{'hillshade-exaggeration':.35,'hillshade-shadow-color':'#0a1a24'}}
+  ],
+  terrain:{source:'dem',exaggeration:1.5}
+ },
+ center:[-111.6,40.7],zoom:2.2,pitch:0,maxPitch:85,hash:true
+});
+map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'bottom-right');
+map.addControl(new maplibregl.ScaleControl({unit:'imperial'}),'bottom-left');
+
+/* fly-to buttons */
+$('places').innerHTML=PLACES.map((p,i)=>`<button data-i="${i}">${esc(p[0])}</button>`).join('');
+$('places').onclick=e=>{const i=e.target.dataset.i;if(i==null)return;const p=PLACES[i];
+ map.flyTo({center:[p[1],p[2]],zoom:p[3],pitch:p[3]>6?65:0,bearing:p[3]>6?-20:0,duration:4000});
+ if(innerWidth<700)$('ctl').classList.remove('open');};
+$('tog').onclick=()=>{const o=$('ctl').classList.toggle('open');$('tog').setAttribute('aria-expanded',o)};
+
+/* map toggles */
+$('terr').onchange=e=>map.setTerrain(e.target.checked?{source:'dem',exaggeration:+$('exag').value}:null);
+$('exag').oninput=e=>{if($('terr').checked)map.setTerrain({source:'dem',exaggeration:+e.target.value})};
+$('sat').onchange=e=>map.setLayoutProperty('sat','visibility',e.target.checked?'visible':'none');
+
+/* ---------- NOAA snow layers: discovered at runtime from NOAA's map services ---------- */
+const NOAA='https://mapservices.weather.noaa.gov';
+const FOLDERS=['raster/rest/services/snow','vector/rest/services/precip','raster/rest/services/precip'];
+const WANT=[/season|snowfall/i,/snow ?depth/i,/water equiv|swe/i,/winter|snow/i];
+async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()}
+async function discoverNOAA(){
+ const found=[];
+ for(const f of FOLDERS){
+  let list;try{list=await getJSON(`${NOAA}/${f}?f=json`)}catch(e){continue}
+  for(const s of (list.services||[])){
+   if(!/snow|winter/i.test(s.name))continue;
+   const base=`${NOAA}/${f.split('/')[0]}/rest/services/${s.name}/${s.type}`;
+   let info;try{info=await getJSON(`${base}?f=json`)}catch(e){continue}
+   for(const l of (info.layers||[])){
+    if(l.subLayerIds&&l.subLayerIds.length)continue;
+    if(!/snow|swe|winter|water equiv/i.test(l.name+' '+s.name))continue;
+    found.push({svc:s.name.split('/').pop().replace(/_/g,' '),name:l.name,id:l.id,base});
+   }
+  }
+ }
+ return found;
+}
+function addNOAA(L,i,on){
+ const sid='noaa'+i;
+ map.addSource(sid,{type:'raster',tileSize:256,attribution:'NOAA/NWS NOHRSC',
+  tiles:[`${L.base}/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&f=image&layers=show:${L.id}`]});
+ map.addLayer({id:sid,type:'raster',source:sid,paint:{'raster-opacity':.7},layout:{visibility:on?'visible':'none'}},map.getLayer('radar')?'radar':undefined);
+}
+async function initNOAA(){
+ const box=$('noaa');
+ let layers=[];try{layers=await discoverNOAA()}catch(e){}
+ if(!layers.length){box.innerHTML='<p class="sub">NOAA\'s map service did not answer. The worldwide grid below still shows snow depth and season totals.</p>';log('NOAA layers: unavailable right now');return}
+ // order: season snowfall first, then depth, SWE, others
+ const rank=L=>{const t=L.name+' '+L.svc;const k=WANT.findIndex(r=>r.test(t));return k<0?9:k};
+ layers.sort((a,b)=>rank(a)-rank(b));
+ layers=layers.slice(0,14);
+ const first=layers.findIndex(L=>rank(L)===0);const def=first>=0?first:0;
+ box.innerHTML=layers.map((L,i)=>`<label class="row"><input type="checkbox" data-i="${i}" ${i===def?'checked':''}><span>${esc(L.name)}<small>${esc(L.svc)}</small></span></label>`).join('');
+ layers.forEach((L,i)=>addNOAA(L,i,i===def));
+ box.onchange=e=>{const i=e.target.dataset.i;if(i!=null)map.setLayoutProperty('noaa'+i,'visibility',e.target.checked?'visible':'none')};
+ log(`NOAA layers: ${layers.length} found`);
+}
+
+/* ---------- Radar (RainViewer) ---------- */
+let frames=[],fi=0,timer=null,rvHost='';
+async function initRadar(){
+ try{
+  const d=await getJSON('https://api.rainviewer.com/public/weather-maps.json');
+  rvHost=d.host;frames=[...(d.radar.past||[]),...(d.radar.nowcast||[])];
+  if(!frames.length)throw 0;
+  fi=(d.radar.past||[]).length-1;
+  map.addSource('radar',{type:'raster',tileSize:256,maxzoom:7,attribution:'Radar © RainViewer',tiles:[tileUrl(frames[fi])]});
+  map.addLayer({id:'radar',type:'raster',source:'radar',paint:{'raster-opacity':.75,'raster-fade-duration':0}});
+  $('slider').max=frames.length-1;$('slider').value=fi;showFrame(fi);
+  log('Radar: live');
+ }catch(e){log('Radar: unavailable right now');$('time').style.display='none'}
+}
+const tileUrl=f=>`${rvHost}${f.path}/256/{z}/{x}/{y}/4/1_1.png`;
+function showFrame(i){
+ fi=+i;const f=frames[fi];if(!f)return;
+ map.getSource('radar').setTiles([tileUrl(f)]);
+ const t=new Date(f.time*1000);const now=Date.now()/1000;
+ $('tlabel').textContent=(f.time>now?'Forecast ':'')+t.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+}
+$('slider').oninput=e=>{stop();showFrame(e.target.value)};
+function stop(){clearInterval(timer);timer=null;$('play').textContent='▶'}
+$('play').onclick=()=>{if(timer)return stop();$('play').textContent='❚❚';
+ timer=setInterval(()=>{fi=(fi+1)%frames.length;$('slider').value=fi;showFrame(fi)},700)};
+$('radar').onchange=e=>{if(map.getLayer('radar'))map.setLayoutProperty('radar','visibility',e.target.checked?'visible':'none');$('time').style.visibility=e.target.checked?'visible':'hidden'};
+
+/* ---------- Open-Meteo: point report + grid ---------- */
+const OM='https://api.open-meteo.com/v1/forecast';
+const SEASON0='-10-01';
+function seasonStart(){const d=new Date();const y=d.getMonth()>=7?d.getFullYear():d.getFullYear()-1;return y+SEASON0}
+const dayStr=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+function seasonPast(){return Math.min(92,Math.ceil((Date.now()-new Date(seasonStart()+'T00:00'))/864e5)+1)}
+
+async function pointReport(lng,lat){
+ const p=$('pt');p.style.display='block';p.innerHTML='<p class="sub">Loading this spot…</p>';
+ const u=`${OM}?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&daily=snowfall_sum,temperature_2m_max,temperature_2m_min&current=snow_depth,temperature_2m,snowfall,weather_code&hourly=freezing_level_height&past_days=${seasonPast()}&forecast_days=7&timezone=auto`;
+ try{
+  const d=await getJSON(u);const D=d.daily;const today=dayStr(new Date());const s0=seasonStart();
+  let season=0,last7=0;const fc=[];
+  D.time.forEach((t,i)=>{const v=D.snowfall_sum[i]||0;
+   if(t>=s0&&t<today)season+=v;
+   if(t<today&&t>=dayStr(new Date(Date.now()-7*864e5)))last7+=v;
+   if(t>=today)fc.push([t,v,D.temperature_2m_max[i],D.temperature_2m_min[i]]);});
+  const fz=d.hourly.freezing_level_height.find((v,i)=>d.hourly.time[i]>=d.current.time)??null;
+  const max=Math.max(1,...fc.map(f=>f[1]));
+  const nWeek=fc.reduce((a,f)=>a+f[1],0);
+  const elev=d.elevation;
+  p.innerHTML=`<button class="x" aria-label="Close">×</button>
+   <div class="sub">${lat.toFixed(3)}, ${lng.toFixed(3)} · model elevation ${Math.round(elev*3.281).toLocaleString()} ft</div>
+   <div class="big" style="margin-top:8px">${fmtIn(season)}</div><div class="sub">season snowfall since Oct 1</div>
+   <div class="kv" style="margin-top:10px">
+    <span>Snow depth now</span><span>${fmtIn((d.current.snow_depth||0)*100)}</span>
+    <span>Last 7 days</span><span>${fmtIn(last7)}</span>
+    <span>Next 7 days</span><span>${fmtIn(nWeek)}</span>
+    <span>Snowing now</span><span>${(d.current.snowfall||0)>0?fmtIn(d.current.snowfall)+'/hr':'No'}</span>
+    <span>Temperature</span><span>${Math.round(d.current.temperature_2m*9/5+32)}°F</span>
+    <span>Freezing level</span><span>${fz==null?'–':Math.round(fz*3.281).toLocaleString()+' ft'}</span>
+   </div>
+   <h2>7-day new snow</h2>
+   <div class="bars">${fc.map(f=>`<div style="height:${Math.max(2,f[1]/max*100)}%"><b>${f[1]>=.25?Math.round(IN(f[1])):''}</b></div>`).join('')}</div>
+   <div class="days">${fc.map(f=>`<span>${esc(new Date(f[0]+'T12:00').toLocaleDateString([],{weekday:'short'}))}</span>`).join('')}</div>
+   <p class="sub" style="margin-top:10px">Model values for a ~2 to 10 km grid cell, so a single peak can run deeper than this. Source: Open-Meteo (ECMWF, GFS and regional models).</p>`;
+  p.querySelector('.x').onclick=()=>{p.style.display='none'};
+  new maplibregl.Popup({closeButton:false,offset:8}).setLngLat([lng,lat]).setText(fmtIn(season)+' this season').addTo(map);
+ }catch(e){p.innerHTML='<button class="x">×</button><p class="sub">The forecast service did not answer. Try again in a moment.</p>';p.querySelector('.x').onclick=()=>{p.style.display='none'}}
+}
+map.on('click',e=>{const t=e.originalEvent.target;if(t.closest&&t.closest('.panel'))return;
+ const ll=e.lngLat;pointReport(ll.lng,ll.lat)});
+
+/* grid */
+const RAMP=[[0,'#3b4a55'],[1,'#8fd3ff'],[5,'#4aa8ff'],[15,'#3a5bff'],[30,'#8a3cff'],[60,'#e33cff'],[120,'#ff5fa2'],[250,'#ffffff']];
+function legend(unit){$('leg').innerHTML=RAMP.map(r=>`<i style="background:${r[1]}"></i>`).join('');
+ $('lgl').innerHTML=`<span>0</span><span>${unit==='fc'?'2 in':'6 in'}</span><span>${unit==='fc'?'12 in':'2 ft'}</span><span>${unit==='fc'?'4 ft':'8 ft'}</span>`}
+legend('fc');
+let grid=null;
+async function sampleGrid(){
+ const mode=$('gmode').value;legend(mode);
+ const b=map.getBounds();const W=12,H=9;const pts=[];
+ const s=Math.max(-85,b.getSouth()),n=Math.min(85,b.getNorth());let w=b.getWest(),e=b.getEast();if(e-w>360){w=-180;e=180}
+ for(let j=0;j<H;j++)for(let i=0;i<W;i++)pts.push([w+(i+.5)*(e-w)/W,s+(j+.5)*(n-s)/H]);
+ const norm=x=>((x+540)%360)-180;
+ $('gbtn').disabled=true;$('gbtn').textContent='Sampling…';
+ try{
+  const u=`${OM}?latitude=${pts.map(p=>p[1].toFixed(3)).join(',')}&longitude=${pts.map(p=>norm(p[0]).toFixed(3)).join(',')}&daily=snowfall_sum&current=snow_depth&past_days=${mode==='season'?seasonPast():0}&forecast_days=7&timezone=auto`;
+  let d=await getJSON(u);if(!Array.isArray(d))d=[d];
+  const today=dayStr(new Date());const s0=seasonStart();
+  grid={type:'FeatureCollection',features:d.map((r,k)=>{
+   const D=r.daily;const props={depth:(r.current?.snow_depth||0)*100,season:0};
+   const fdays=[];D.time.forEach((t,i)=>{const v=D.snowfall_sum[i]||0;if(t>=s0&&t<today)props.season+=v;if(t>=today)fdays.push(v)});
+   fdays.forEach((v,i)=>props['d'+i]=v);
+   return{type:'Feature',properties:props,geometry:{type:'Point',coordinates:pts[k]}}})};
+  drawGrid();
+ }catch(e){log('Grid: forecast service did not answer')}
+ $('gbtn').disabled=false;$('gbtn').textContent='Sample this view';
+}
+let gday=0;
+function gridValue(){const m=$('gmode').value;return m==='depth'?['get','depth']:m==='season'?['get','season']:['get','d'+gday]}
+function drawGrid(){
+ if(!grid)return;const scale=$('gmode').value==='fc'?1:3;
+ const color=['interpolate',['linear'],['/',gridValue(),scale],...RAMP.flat()];
+ if(!map.getSource('grid')){
+  map.addSource('grid',{type:'geojson',data:grid});
+  map.addLayer({id:'grid',type:'circle',source:'grid',paint:{'circle-radius':['interpolate',['linear'],['zoom'],2,10,10,26],'circle-color':color,'circle-opacity':.8,'circle-stroke-color':'#06141d','circle-stroke-width':1}});
+  map.addLayer({id:'gridl',type:'symbol',source:'grid',layout:{'text-field':['to-string',['round',['/',gridValue(),2.54]]],'text-size':12,'text-font':['Open Sans Semibold'],'text-allow-overlap':true},paint:{'text-color':'#06141d'}});
+ }else{map.getSource('grid').setData(grid);map.setPaintProperty('grid','circle-color',color);
+  map.setLayoutProperty('gridl','text-field',['to-string',['round',['/',gridValue(),2.54]]])}
+ const m=$('gmode').value;
+ $('tlabel').textContent=m==='fc'?'Grid: '+new Date(Date.now()+gday*864e5).toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}):$('tlabel').textContent;
+}
+$('gbtn').onclick=sampleGrid;
+$('gmode').onchange=()=>{legend($('gmode').value);if(grid)drawGrid()};
+/* day picker for forecast grid uses keys 1-7 and a small select injected into the timeline */
+const dsel=document.createElement('select');dsel.setAttribute('aria-label','Forecast day');
+for(let i=0;i<7;i++){const o=document.createElement('option');o.value=i;o.textContent=i===0?'Today':new Date(Date.now()+i*864e5).toLocaleDateString([],{weekday:'short'});dsel.appendChild(o)}
+dsel.onchange=()=>{gday=+dsel.value;if(grid&&$('gmode').value==='fc')drawGrid()};
+$('time').appendChild(dsel);
+
+map.on('load',async()=>{
+ await initRadar();
+ initNOAA();
+});
+map.on('error',e=>{if(e&&e.sourceId)console.warn('source error',e.sourceId)});
+}
+</script>
+</body>
+</html>
